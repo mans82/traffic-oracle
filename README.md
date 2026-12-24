@@ -20,7 +20,6 @@ Create your local configuration from the supplied templates:
 ```sh
 cp .env.example .env
 cp origins.yaml.example origins.yaml
-mkdir -p runtime
 touch token-state.json
 ```
 
@@ -31,7 +30,7 @@ Set the credentials and Grafana settings in `.env`, then define the route pairs 
 Start the project:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 Open the value of `GRAFANA_SERVER_ROOT_URL` in `.env` (default `http://localhost`) on port 80 and sign in with `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD`. The Traffic Oracle dashboard is the default landing page.

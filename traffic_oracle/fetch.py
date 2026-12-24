@@ -26,11 +26,6 @@ DURATION = Gauge(
 )
 SNAPP = Gauge("traffic_oracle_snapp_price", "Snapp price", ["origin", "destination"])
 TAPSI = Gauge("traffic_oracle_tapsi_price", "Tapsi price", ["origin", "destination"])
-COMMUTE = Gauge(
-    "traffic_oracle_commute_plus_work_seconds",
-    "Commute + 8h work + return",
-    ["origin", "destination"],
-)
 
 NESHAN_URL = "https://api.neshan.org/v1/distance-matrix"
 SNAPP_URL = "https://app.snapp.taxi/api/v3/price"
@@ -47,9 +42,7 @@ SNAPP_HEADERS = {
     "x-app-version": "v18.42.0",
     "x-app-name": "passenger-pwa",
 }
-EIGHT_HOURS = 8 * 60 * 60
 TOKEN_PATH = Path("token-state.json")
-HISTORY_PATH = Path("runtime/duration-history.json")
 
 
 def refresh_snapp_token(refresh_token):
@@ -123,19 +116,9 @@ def fetch_duration(pair, api_key):
         raise ApiError("Neshan returned an unsupported response") from exc
 
 
-def latest_at_or_before(values, target):
-    return next((dur for ts, dur in reversed(values) if ts <= target), None)
-
-
-def commute_plus_work(duration, now, reverse):
-    back = latest_at_or_before(reverse, now - EIGHT_HOURS - duration)
-    return None if back is None else duration + EIGHT_HOURS + back
-
-
-def run(pairs, token_path=TOKEN_PATH, history_path=HISTORY_PATH, show=False):
+def run(pairs, token_path=TOKEN_PATH, show=False):
     neshan_key = os.environ["NESHAN_API_KEY"]
     tapsi_key = os.environ["TAPSI_API_KEY"]
-    history = {} if show else read_json(history_path)
     state = read_json(token_path)
     snapp_access = state.get("snapp_access") or os.environ["SNAPP_API_KEY"]
     snapp_refresh = state.get("snapp_refresh") or os.environ["SNAPP_API_REFRESH_TOKEN"]
@@ -159,15 +142,9 @@ def run(pairs, token_path=TOKEN_PATH, history_path=HISTORY_PATH, show=False):
 
         try:
             duration = fetch_duration(pair, neshan_key)
-            reverse = history.get(dest, {}).get(origin, [])
-            eta = commute_plus_work(duration, now, reverse)
             row["duration_value"] = duration
-            row["eta_8h_return_value"] = eta if eta is not None else ""
             if not show:
-                history.setdefault(origin, {}).setdefault(dest, []).append([now, duration])
                 DURATION.labels(origin, dest).set(duration)
-                if eta is not None:
-                    COMMUTE.labels(origin, dest).set(eta)
         except ApiError as exc:
             errors.append(f"neshan: {exc}")
 
@@ -195,10 +172,6 @@ def run(pairs, token_path=TOKEN_PATH, history_path=HISTORY_PATH, show=False):
             )
         elif show:
             print(json.dumps(row, ensure_ascii=False))
-
-    if not show:
-        Path(history_path).parent.mkdir(parents=True, exist_ok=True)
-        write_json(history_path, history)
 
 
 def main():

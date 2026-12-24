@@ -43,15 +43,13 @@ services:
         max-file: "10"
 
   fetcher:
-    build: .
-    image: local/traffic-oracle-fetcher:latest
+    image: ghcr.io/mans82/traffic-oracle-fetcher:0.3.0
     restart: unless-stopped
     env_file:
       - .env
     volumes:
       - ./origins.yaml:/app/origins.yaml:ro
       - ./token-state.json:/app/token-state.json
-      - ./runtime:/app/runtime
     logging:
       driver: json-file
       options:

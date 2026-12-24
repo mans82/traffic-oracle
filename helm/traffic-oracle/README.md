@@ -80,7 +80,7 @@ stuck in `CreateContainerConfigError` — check with
 | `credentials.secretName` | `""` | **Required.** Secret with `NESHAN_API_KEY`, `SNAPP_API_KEY`, `SNAPP_API_REFRESH_TOKEN`, `TAPSI_API_KEY`. |
 | `origins.pairs` | one placeholder pair | Rendered into `origins.yaml`. |
 | `persistence.storageClass` | `""` | Applies to all PVCs; `""` uses the cluster default. |
-| `persistence.dataSize` | `1Gi` | Snapp token state and duration history JSON on the fetcher PVC. |
+| `persistence.dataSize` | `1Gi` | Snapp token state on the fetcher PVC. |
 | `persistence.grafanaSize` | `2Gi` | Grafana's database. |
 | `persistence.prometheusSize` | `2Gi` | Prometheus TSDB. |
 | `grafana.adminSecretName` | `""` | **Required.** Secret with `admin-user` and `admin-password`. |

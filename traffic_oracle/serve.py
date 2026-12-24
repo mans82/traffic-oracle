@@ -9,7 +9,7 @@ from pathlib import Path
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from traffic_oracle.common import app_version, read_pairs, setup
-from traffic_oracle.fetch import HISTORY_PATH, TOKEN_PATH, run
+from traffic_oracle.fetch import TOKEN_PATH, run
 
 log = logging.getLogger("traffic_oracle")
 REFRESH_LOCK = threading.Lock()
@@ -31,7 +31,7 @@ def refresh_metrics():
         LAST_FETCH = time.time()
         log.info("refreshing metrics from external APIs")
         try:
-            run(read_pairs(ROOT / "origins.yaml"), ROOT / TOKEN_PATH, ROOT / HISTORY_PATH)
+            run(read_pairs(ROOT / "origins.yaml"), token_path=ROOT / TOKEN_PATH)
         except Exception:
             log.exception("metrics refresh failed")
 
