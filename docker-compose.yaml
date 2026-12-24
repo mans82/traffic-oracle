@@ -3,56 +3,61 @@ services:
   grafana:
     image: grafana/grafana:12.3.0-18925857539
     restart: unless-stopped
+    ports:
+      - "80:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       GF_SERVER_ROOT_URL: ${GRAFANA_SERVER_ROOT_URL}
       GF_USERS_DEFAULT_HOME_PAGE: /d/adxgqqh/traffic-oracle
-      GF_PLUGINS_PREINSTALL_SYNC: yesoreyeram-infinity-datasource
-      TRAFFIC_ORACLE_CSV_BASE_URL: http://static/static
+      PROMETHEUS_URL: http://prometheus:9090
     volumes:
       - grafana_data:/var/lib/grafana
       - ./helm/traffic-oracle/files/provisioning:/etc/grafana/provisioning:ro
       - ./helm/traffic-oracle/files/dashboards:/etc/grafana/dashboards:ro
-    networks:
-      default:
-      static:
-        ipv4_address: 172.30.0.3
     mem_limit: 512m
     cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "10"
 
-  nginx:
-    image: nginx:1.29.3
+  prometheus:
+    image: prom/prometheus:v3.2.1
     restart: unless-stopped
-    ports:
-      - "80:80"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
     volumes:
-      - runtime_data:/usr/share/nginx/html:ro
-      - ./nginx/default.conf:/etc/nginx/templates/default.conf.template:ro
-    networks:
-      default:
-      static:
-        ipv4_address: 172.30.0.2
-        aliases:
-          - static
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 512m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "10"
 
   fetcher:
     build: .
     image: local/traffic-oracle-fetcher:latest
+    restart: unless-stopped
     env_file:
       - .env
     volumes:
       - ./origins.yaml:/app/origins.yaml:ro
       - ./token-state.json:/app/token-state.json
-      - runtime_data:/app/runtime/static
+      - ./runtime:/app/runtime
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "10"
 
 volumes:
   grafana_data:
-  runtime_data:
-
-networks:
-  static:
-    internal: true
-    ipam:
-      config:
-        - subnet: 172.30.0.0/24
+  prometheus_data:

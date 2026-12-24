@@ -16,8 +16,12 @@ instance: {{ .ctx.Release.Name }}
 component: {{ .component }}
 {{- end -}}
 
-{{- define "traffic-oracle.staticName" -}}
-{{- printf "%s-static" (include "traffic-oracle.fullname" .) -}}
+{{- define "traffic-oracle.fetcherName" -}}
+{{- printf "%s-fetcher" (include "traffic-oracle.fullname" .) -}}
+{{- end -}}
+
+{{- define "traffic-oracle.prometheusName" -}}
+{{- printf "%s-prometheus" (include "traffic-oracle.fullname" .) -}}
 {{- end -}}
 
 {{- define "traffic-oracle.grafanaName" -}}

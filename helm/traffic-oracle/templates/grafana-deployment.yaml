@@ -45,14 +45,12 @@ spec:
                 secretKeyRef:
                   name: {{ include "traffic-oracle.grafanaSecretName" . }}
                   key: admin-password
-            - name: TRAFFIC_ORACLE_CSV_BASE_URL
-              value: http://{{ include "traffic-oracle.staticName" . }}/static
+            - name: PROMETHEUS_URL
+              value: http://{{ include "traffic-oracle.prometheusName" . }}:9090
             - name: GF_SERVER_ROOT_URL
               value: {{ include "traffic-oracle.grafanaRootUrl" . | quote }}
             - name: GF_USERS_DEFAULT_HOME_PAGE
               value: /d/adxgqqh/traffic-oracle
-            - name: GF_PLUGINS_PREINSTALL_SYNC
-              value: yesoreyeram-infinity-datasource
             - name: TZ
               value: {{ .Values.timezone | quote }}
           volumeMounts:

@@ -1,166 +1,93 @@
-from __future__ import annotations
-
-import argparse
-import csv
 import json
 import logging
 import os
 import time
-from dataclasses import dataclass
+import urllib.error
+import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Iterable
 
 import yaml
 
-LOGGER = logging.getLogger("traffic_oracle")
-
-TRAVEL_TIMES_HEADER = [
-    "origin",
-    "destination",
-    "duration_value",
-    "ts",
-    "duration_diff",
-    "ts_diff",
-    "eta_8h_return_value",
-]
-TAXI_PRICES_HEADER = ["origin", "destination", "snapp_price", "tapsi_price", "ts"]
+log = logging.getLogger("traffic_oracle")
 
 
 class ApiError(RuntimeError):
-    """An expected external API failure that should not stop other routes."""
-
-    def __init__(self, message: str, status_code: int | None = None) -> None:
+    def __init__(self, message, status_code=None):
         super().__init__(message)
         self.status_code = status_code
 
 
-def app_version() -> str:
-    version_file = Path(__file__).resolve().parents[1] / "version.yaml"
-    data = yaml.safe_load(version_file.read_text(encoding="utf-8"))
-    return str(data["version"])
+def app_version():
+    path = Path(__file__).resolve().parents[1] / "version.yaml"
+    return str(yaml.safe_load(path.read_text())["version"])
 
 
-@dataclass(frozen=True)
-class RoutePair:
-    origin_name: str
-    origin: tuple[float, float]
-    destination_name: str
-    destination: tuple[float, float]
-
-
-def load_dotenv(path: str | Path = ".env") -> None:
-    """Load simple KEY=VALUE entries without overriding the process environment."""
+def load_dotenv(path=".env"):
     env_path = Path(path)
     if not env_path.exists():
         return
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
+    for raw in env_path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line[0] == "#":
             continue
         if line.startswith("export "):
             line = line[7:]
         key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        os.environ.setdefault(key, value)
+        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 
-def read_token_state(path: str | Path) -> dict[str, str]:
-    """Read a JSON token-state file, tolerating a missing or empty file."""
-    state_path = Path(path)
-    if not state_path.exists() or state_path.stat().st_size == 0:
+def read_json(path):
+    p = Path(path)
+    if not p.exists() or p.stat().st_size == 0:
         return {}
-    return json.loads(state_path.read_text(encoding="utf-8"))
+    return json.loads(p.read_text())
 
 
-def write_token_state(path: str | Path, state: dict[str, str]) -> None:
-    Path(path).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+def write_json(path, data):
+    Path(path).write_text(json.dumps(data, indent=2) + "\n")
 
 
-def ensure_timezone() -> None:
+def setup():
     os.environ.setdefault("TZ", "Asia/Tehran")
     if hasattr(time, "tzset"):
         time.tzset()
+    load_dotenv()
 
 
-def add_common_arguments(parser: argparse.ArgumentParser, default_output: str) -> None:
-    parser.add_argument("yaml_file", nargs="?", default="./origins.yaml")
-    parser.add_argument("output_csv", nargs="?", default=default_output)
-    parser.add_argument("--version", action="version", version=f"%(prog)s {app_version()}")
-    parser.add_argument(
-        "--print-only", action="store_true", help="Print rows as JSON without writing CSV."
-    )
-
-
-def parse_coordinate_pair(value: Any) -> tuple[float, float]:
-    latitude, longitude = map(float, str(value).split(","))
-    if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+def parse_ll(value):
+    lat, lon = map(float, str(value).split(","))
+    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
         raise ValueError(f"Coordinate out of range: {value!r}")
-    return latitude, longitude
+    return lat, lon
 
 
-def parse_endpoint(endpoint: dict[str, Any]) -> tuple[str, tuple[float, float]]:
-    return endpoint["name"].strip(), parse_coordinate_pair(endpoint["location"])
-
-
-def read_pairs(yaml_file: Path) -> list[RoutePair]:
-    with yaml_file.open("r", encoding="utf-8") as stream:
-        pairs = yaml.safe_load(stream)["pairs"]
+def read_pairs(path):
+    pairs = yaml.safe_load(Path(path).read_text())["pairs"]
     return [
-        RoutePair(*parse_endpoint(pair["origin"]), *parse_endpoint(pair["destination"]))
-        for pair in pairs
+        (
+            p["origin"]["name"].strip(),
+            parse_ll(p["origin"]["location"]),
+            p["destination"]["name"].strip(),
+            parse_ll(p["destination"]["location"]),
+        )
+        for p in pairs
     ]
 
 
-def ensure_csv_header(output_csv: Path, header: list[str]) -> None:
-    if not output_csv.exists() or output_csv.stat().st_size == 0:
-        with output_csv.open("w", newline="", encoding="utf-8") as stream:
-            csv.DictWriter(stream, fieldnames=header).writeheader()
-        return
-    with output_csv.open("r", newline="", encoding="utf-8") as stream:
-        reader = csv.DictReader(stream)
-        current = reader.fieldnames or []
-        if current == header:
-            return
-    raise ValueError(
-        f"Unexpected CSV header in {output_csv}: expected {header!r}, found {current!r}"
+def http_json(url, headers, payload=None):
+    data = None if payload is None else json.dumps(payload).encode()
+    hdrs = dict(headers)
+    if data is not None:
+        hdrs.setdefault("Accept", "application/json")
+        hdrs.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(
+        url, data=data, headers=hdrs, method="POST" if data else "GET"
     )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        raise ApiError(f"HTTP {exc.code}", exc.code) from exc
+    except (urllib.error.URLError, OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ApiError(str(exc)) from exc
 
-
-def append_row(output_csv: Path, header: list[str], row: dict[str, Any]) -> None:
-    with output_csv.open("a", newline="", encoding="utf-8") as stream:
-        csv.DictWriter(stream, fieldnames=header).writerow(row)
-
-
-def emit_row(
-    row: dict[str, Any], output_csv: Path, header: list[str], print_only: bool
-) -> None:
-    if print_only:
-        print(json.dumps(row, ensure_ascii=False))
-    else:
-        append_row(output_csv, header, row)
-
-
-def run_routes(
-    pairs: Iterable[RoutePair],
-    fetch_row: Callable[[RoutePair, int], dict[str, Any]],
-    output_csv: Path,
-    header: list[str],
-    print_only: bool,
-) -> None:
-    now = int(time.time())
-    if not print_only:
-        ensure_csv_header(output_csv, header)
-    for index, pair in enumerate(pairs, start=1):
-        try:
-            row = fetch_row(pair, now)
-        except ApiError as exc:
-            LOGGER.error(
-                "route %d (%s -> %s) failed: %s",
-                index,
-                pair.origin_name,
-                pair.destination_name,
-                exc,
-            )
-            continue
-        emit_row(row, output_csv, header, print_only)

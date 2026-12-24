@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "traffic-oracle.prometheusName" . }}-config
+  labels:
+    {{- include "traffic-oracle.labels" . | nindent 4 }}
+    component: prometheus
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 30s
+      evaluation_interval: 30s
+    scrape_configs:
+      - job_name: traffic-oracle-fetcher
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["{{ include "traffic-oracle.fetcherName" . }}:8080"]

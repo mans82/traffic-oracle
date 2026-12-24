@@ -4,8 +4,17 @@
 #   helm install traffic-oracle ./helm/traffic-oracle -f my-values.yaml
 
 fetcher:
-  image: ghcr.io/you/traffic-oracle-fetcher:0.2.0
-  intervalMinutes: 10
+  image: ghcr.io/you/traffic-oracle-fetcher:0.3.0
+  metricsUpdateIntervalSeconds: 60
+
+prometheus:
+  imageTag: v3.2.1
+  retention: 15d
+
+persistence:
+  dataSize: 1Gi
+  grafanaSize: 2Gi
+  prometheusSize: 2Gi
 
 credentials:
   secretName: traffic-oracle-credentials
