@@ -107,12 +107,7 @@ def test_snapp_price_refreshes_once_on_401_then_succeeds(monkeypatch, tmp_path):
     monkeypatch.setattr(common.urllib.request, "urlopen", fake_urlopen)
     from traffic_oracle.common import read_pairs
 
-    fetch.run(
-        read_pairs(origins),
-        token_path=token_path,
-        history_path=tmp_path / "runtime" / "duration-history.json",
-        show=False,
-    )
+    fetch.run(read_pairs(origins), token_path=token_path, show=False)
     assert calls == {"price": 2, "oauth": 1}
     assert common.read_json(token_path) == {"snapp_access": "fresh-access", "snapp_refresh": "fresh-refresh"}
     body = __import__("prometheus_client").generate_latest().decode()
@@ -156,12 +151,7 @@ def test_neshan_failure_still_fetches_taxi(monkeypatch, tmp_path):
     monkeypatch.setattr(common.urllib.request, "urlopen", fake_urlopen)
     from traffic_oracle.common import read_pairs
 
-    fetch.run(
-        read_pairs(origins),
-        token_path=tmp_path / "token-state.json",
-        history_path=tmp_path / "runtime" / "duration-history.json",
-        show=False,
-    )
+    fetch.run(read_pairs(origins), token_path=tmp_path / "token-state.json", show=False)
     assert calls == {"neshan": 1, "snapp": 1, "tapsi": 1}
     body = __import__("prometheus_client").generate_latest().decode()
     assert 'traffic_oracle_snapp_price{destination="B",origin="A"}' in body
