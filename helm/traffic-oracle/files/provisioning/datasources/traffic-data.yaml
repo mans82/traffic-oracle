@@ -3,12 +3,10 @@ apiVersion: 1
 datasources:
   - name: traffic-data
     uid: ef2mmdgoso2rkf
-    type: yesoreyeram-infinity-datasource
+    type: prometheus
     access: proxy
-    url: ${TRAFFIC_ORACLE_CSV_BASE_URL}/
+    url: ${PROMETHEUS_URL}
     isDefault: true
     editable: false
     jsonData:
-      auth_method: none
-      customHealthCheckEnabled: true
-      customHealthCheckUrl: ${TRAFFIC_ORACLE_CSV_BASE_URL}/travel-times.csv
+      timeInterval: 30s

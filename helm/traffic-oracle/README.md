@@ -1,8 +1,8 @@
 # traffic-oracle Helm chart
 
 Kubernetes deployment of Traffic Oracle: a fetcher that records travel times and
-taxi prices on a fixed interval, and a Grafana instance with the dashboard and
-Infinity datasource pre-provisioned.
+taxi prices on a fixed interval (Prometheus metrics on `/metrics`), Prometheus as
+the time-series store, and Grafana with the dashboard pre-provisioned.
 
 ## Install
 
@@ -12,8 +12,8 @@ The fetcher image is built locally by compose, so push it somewhere the cluster
 can pull from first:
 
 ```sh
-docker build -t ghcr.io/you/traffic-oracle-fetcher:0.2.0 .
-docker push ghcr.io/you/traffic-oracle-fetcher:0.2.0
+docker build -t ghcr.io/you/traffic-oracle-fetcher:0.3.0 .
+docker push ghcr.io/you/traffic-oracle-fetcher:0.3.0
 ```
 
 ### 2. Create the secrets
@@ -74,21 +74,23 @@ stuck in `CreateContainerConfigError` — check with
 | --- | --- | --- |
 | `timezone` | `Asia/Tehran` | `TZ` for the fetcher and Grafana. |
 | `fetcher.image` | `""` | **Required.** Full image reference, tag included — the chart adds no tag, and an untagged reference resolves to `:latest`. |
-| `fetcher.intervalMinutes` | `10` | `FETCH_INTERVAL_MINUTES`. |
+| `fetcher.metricsUpdateIntervalSeconds` | `60` | `METRICS_UPDATE_INTERVAL_SECONDS` — minimum time between background refreshes that call external APIs; `/metrics` only exposes current gauge values. |
+| `prometheus.imageTag` | (set in example) | Prometheus image tag (e.g. `v3.2.1`). |
+| `prometheus.retention` | (set in example) | TSDB retention passed to `--storage.tsdb.retention.time`. |
 | `credentials.secretName` | `""` | **Required.** Secret with `NESHAN_API_KEY`, `SNAPP_API_KEY`, `SNAPP_API_REFRESH_TOKEN`, `TAPSI_API_KEY`. |
 | `origins.pairs` | one placeholder pair | Rendered into `origins.yaml`. |
-| `persistence.storageClass` | `""` | Applies to both volumes; `""` uses the cluster default. |
-| `persistence.dataSize` | `1Gi` | CSV history and Snapp token state. |
+| `persistence.storageClass` | `""` | Applies to all PVCs; `""` uses the cluster default. |
+| `persistence.dataSize` | `1Gi` | Snapp token state and duration history JSON on the fetcher PVC. |
 | `persistence.grafanaSize` | `2Gi` | Grafana's database. |
+| `persistence.prometheusSize` | `2Gi` | Prometheus TSDB. |
 | `grafana.adminSecretName` | `""` | **Required.** Secret with `admin-user` and `admin-password`. |
 | `ingress.className` | `""` | IngressClass that should claim the Ingress — which controller serves it (`nginx`, `traefik`, …), nothing to do with Grafana. `""` relies on the class marked default; if none is, nothing routes. `kubectl get ingressclass` lists them. |
 | `ingress.host` | `""` | **Required.** Hostname, and the basis of Grafana's root URL. |
 
-That is the whole surface. Things a chart often parameterizes are template
-literals here, pinned the way `docker-compose.yaml` pins them: image tags for
-Grafana and the nginx sidecar, resource requests and limits, both security
-contexts, `accessModes: ReadWriteOnce`, the Infinity plugin, the dashboard
-landing page, and the service ports. Edit the templates to change them.
+Things a chart often parameterizes are template literals here, pinned the way
+`docker-compose.yaml` pins them: image tags for Grafana and Prometheus, resource
+requests and limits, security contexts, `accessModes: ReadWriteOnce`, the dashboard
+landing page, and service ports. Edit the templates to change them.
 
 Three consequences worth knowing:
 
@@ -96,18 +98,22 @@ Three consequences worth knowing:
   `http://<ingress.host>`, so it cannot drift out of sync with the way in.
 - **A private registry needs a pull secret.** There is no `imagePullSecrets`
   value; add it to the chart's ServiceAccount in
-  `templates/serviceaccount.yaml`, which applies to both pods:
+  `templates/serviceaccount.yaml`, which applies to all pods:
 
   ```yaml
   imagePullSecrets:
     - name: my-registry-secret
   ```
 
-- **The NetworkPolicy is always applied.** On a CNI that enforces policy it can
-  also block `kubectl port-forward` to the `-static` service, since that traffic
-  arrives from the node. Port-forward the Grafana service instead, or delete the
-  policy while debugging. On a CNI without enforcement the policy is ignored and
-  the CSVs are reachable from anywhere in the cluster.
+- **NetworkPolicies are always applied.** On a CNI that enforces policy,
+  Prometheus may scrape the fetcher and Grafana may query Prometheus; other pods
+  cannot reach fetcher metrics or Prometheus by default. Port-forward the Grafana
+  service for debugging, or delete the policies while debugging. On a CNI without
+  enforcement the policies are ignored.
+- **Container log rotation is kubelet-scoped.** Compose caps each service at
+  ~100 MiB across 10 files (`max-size: 10m`, `max-file: 10`). On Kubernetes,
+  match that on the node (e.g. `containerLogMaxSize: 10Mi`,
+  `containerLogMaxFiles: 10`) — the chart cannot set per-pod log limits.
 
 ## Grafana config
 
@@ -116,7 +122,7 @@ mounts it from here:
 
 ```
 files/dashboards/traffic-oracle.json              # the dashboard
-files/provisioning/datasources/traffic-data.yaml  # the traffic-data datasource
+files/provisioning/datasources/traffic-data.yaml  # the Prometheus datasource
 files/provisioning/dashboards/traffic-oracle.yaml # the dashboard provider
 ```
 
@@ -126,20 +132,18 @@ compose bind-mounts the same two directories. Add a
 `.json` file to `files/dashboards/`, or a `.yaml` to either provisioning
 directory, and both deployments pick it up with no template change.
 
-One string differs between the two deployments — where the CSVs are served
-from — so it lives in the environment instead of the file:
+The Prometheus base URL differs between compose and the chart, so it lives in
+the environment instead of the provisioning file:
 
-| | `TRAFFIC_ORACLE_CSV_BASE_URL` |
+| | `PROMETHEUS_URL` |
 | --- | --- |
-| compose | `http://static/static` (the nginx service alias) |
-| chart | `http://<release>-static/static` (the sidecar's Service) |
+| compose | `http://prometheus:9090` |
+| chart | `http://<release>-traffic-oracle-prometheus:9090` |
 
-Grafana expands `${VAR}` when it parses provisioning files, including inside
-`jsonData`, so `traffic-data.yaml` refers to `${TRAFFIC_ORACLE_CSV_BASE_URL}`
-and resolves correctly in both. Note that Grafana does not fail when the
-variable is unset — it provisions an empty URL — so a hand-rolled `docker run`
-that omits it gets a silently broken datasource.
+Grafana expands `${VAR}` when it parses provisioning files. Note that Grafana
+does not fail when the variable is unset — it provisions an empty URL — so a
+hand-rolled `docker run` that omits it gets a silently broken datasource.
 
-Editing the datasource therefore means reading two places: this file for
-everything structural, and compose or `templates/grafana-deployment.yaml` for
-the host.
+Editing the datasource therefore means reading two places: the YAML under
+`files/provisioning/datasources/` for structure, and compose or
+`templates/grafana-deployment.yaml` for the host.
